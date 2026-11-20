@@ -273,9 +273,13 @@ body{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px)}
     <div class="card">
       <h3>Connecting Atrium</h3>
       <p class="note">
-        USB-C cable from the phone to Atrium&rsquo;s USB-C port &mdash; the phone is the USB host, Atrium appears as a class-compliant MIDI device.
-        Open this page in <b>Chrome</b> (Web MIDI is not in Firefox or Safari) and allow MIDI access when asked.
-        For the 3.5&nbsp;mm TRS MIDI input, use a USB MIDI interface with a Type&nbsp;A adapter.
+        Atrium&rsquo;s USB-C socket is its <b>power input</b> &mdash; 5&nbsp;V at 3&nbsp;A, about 600&nbsp;mA typical.
+        A phone&rsquo;s OTG port cannot supply that, so plugging the phone in there will not enumerate anything.
+        Put the phone on Atrium&rsquo;s <b>USB-A host port</b> instead, which is built for controllers and supplies up to 900&nbsp;mA,
+        and set the phone&rsquo;s USB mode to <b>MIDI</b> in the USB notification. Atrium stays on its own 5&nbsp;V supply.
+        Failing that: a <b>powered</b> USB hub between phone and Atrium&rsquo;s USB-C, or a USB MIDI interface into the
+        3.5&nbsp;mm TRS MIDI input (Type&nbsp;A).
+        Chrome only &mdash; Web MIDI is not in Firefox or Safari.
       </p>
     </div>
   </div>
@@ -601,7 +605,9 @@ $("scanBtn").onclick=function(){
 };
 function refreshDiag(){
   var body=$("diagBody"); if(!body)return;
-  var names=[]; if(access) access.outputs.forEach(function(o){ names.push(o.name); });
+  var names=[],ins=[];
+  if(access){ access.outputs.forEach(function(o){ names.push(o.name); });
+              access.inputs.forEach(function(o){ ins.push(o.name); }); }
   var r=$("rows").getBoundingClientRect();
   body.textContent=
     "touch      "+diag.down+" down / "+diag.up+" up ("+(pointerSeen?"pointer events":"touch fallback")+")\n"+
@@ -609,6 +615,7 @@ function refreshDiag(){
     "page       "+(window.isSecureContext?"secure":"NOT secure - Web MIDI needs https")+"\n"+
     "web midi   "+(navigator.requestMIDIAccess?(access?"granted":"not granted yet"):"not in this browser")+"\n"+
     "outputs    "+(names.length?names.join("\n           "):"none found")+"\n"+
+    "inputs     "+(ins.length?ins.join("\n           "):"none found")+"\n"+
     "sending to "+(out?out.name:"nothing")+", channel "+S.ch1+(S.twoRows?"/"+S.ch2:"")+"\n"+
     "messages   "+diag.sent+" sent, last "+diag.lastMsg;
 }
