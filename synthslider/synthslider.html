@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0e0f13">
+<title>Slide — 2D touch synth</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --key-white: #1a1c24;
+    --key-black: #12131a;
+    --line: rgba(255,255,255,.07);
+    --line-strong: rgba(255,255,255,.2);
+    --ink: #e9e7e1;
+    --ink-dim: #8b8d98;
+    --panel: rgba(20,21,28,.94);
+    --accent: #7fe3c4;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--ink);
+    overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    font-family: "Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  #stage { position: absolute; inset: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #surface { touch-action: none; cursor: crosshair; }
+
+  #hud {
+    position: absolute; top: 8px; left: 10px; pointer-events: none;
+    font: 11px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink-dim);
+    text-shadow: 0 1px 2px #000;
+  }
+  #hud b { color: var(--ink); font-weight: 600; }
+  #hud.off { display: none; }
+
+  #gear {
+    position: absolute; top: 6px; right: 8px; width: 48px; height: 48px; border-radius: 50%;
+    border: 1px solid var(--line-strong); background: rgba(20,21,28,.7); color: var(--ink);
+    font-size: 22px; display: grid; place-items: center; cursor: pointer;
+  }
+
+  #panel {
+    position: absolute; top: 60px; right: 8px; width: min(340px, calc(100% - 16px));
+    max-height: calc(100% - 72px); overflow-y: auto; touch-action: pan-y;
+    background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px;
+    padding: 14px; display: none; backdrop-filter: blur(8px);
+  }
+  #panel.open { display: block; }
+  .row { margin-bottom: 14px; }
+  .row:last-child { margin-bottom: 0; }
+  .lbl { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-dim); margin-bottom: 6px; }
+  .lbl span:last-child { color: var(--ink); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .seg { display: flex; gap: 6px; }
+  .seg button, .btn {
+    flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid var(--line-strong);
+    background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .seg button.on { background: var(--accent); color: #0c1512; border-color: var(--accent); font-weight: 600; }
+  input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); touch-action: pan-y; }
+  .check { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
+  .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+  .hint { font-size: 12px; color: var(--ink-dim); line-height: 1.4; margin-top: 4px; }
+  select {
+    width: 100%; min-height: 44px; border-radius: 10px; border: 1px solid var(--line-strong);
+    background: #1a1c24; color: var(--ink); font: inherit; font-size: 14px; padding: 0 10px;
+  }
+  .sep { border: 0; border-top: 1px solid var(--line-strong); margin: 4px 0 14px; }
+  .h { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-dim); margin-bottom: 10px; }
+
+  #start {
+    position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px; z-index: 10;
+  }
+  #start h1 { margin: 0; font-size: clamp(28px, 6vw, 44px); font-weight: 600; letter-spacing: -.02em; }
+  #start p { margin: 0; max-width: 34ch; color: var(--ink-dim); font-size: 15px; line-height: 1.5; }
+  #startBtn {
+    min-height: 56px; padding: 0 36px; border-radius: 28px; border: 0; background: var(--accent);
+    color: #0c1512; font: inherit; font-size: 18px; font-weight: 600; cursor: pointer;
+  }
+  #rotate { display: none; color: #e6b96a; font-size: 14px; }
+  @media (orientation: portrait) { #rotate { display: block; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="bg"></canvas>
+  <canvas id="fg"></canvas>
+  <div id="surface" style="position:absolute;inset:0"></div>
+  <div id="hud" class="off"></div>
+  <button id="gear" aria-label="Settings">⚙</button>
+
+  <div id="panel">
+    <div class="row">
+      <div class="lbl"><span>Waveform</span></div>
+      <div class="seg" id="wave">
+        <button data-v="sine">Sine</button>
+        <button data-v="triangle" class="on">Tri</button>
+        <button data-v="sawtooth">Saw</button>
+        <button data-v="square">Sq</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Lowest note</span></div>
+      <div class="seg" id="base">
+        <button data-v="36">C2</button>
+        <button data-v="48" class="on">C3</button>
+        <button data-v="60">C4</button>
+      </div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Pitch range</span><span id="spanV">19 semitones</span></div>
+      <input type="range" id="span" min="12" max="24" value="19">
+      <div class="hint">How many semitones fit across the screen. Fewer semitones means wider pitch areas. 19 is the original C to G.</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Snap to notes</span><span id="snapV">0%</span></div>
+      <input type="range" id="snap" min="0" max="100" value="0">
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Pitch glide</span><span id="glideV">6 ms</span></div>
+      <input type="range" id="glide" min="1" max="200" value="6">
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Volume smoothing</span><span id="smoothV">8 ms</span></div>
+      <input type="range" id="smooth" min="1" max="100" value="8">
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Low-pass gate</span><span id="lpgV">100%</span></div>
+      <input type="range" id="lpg" min="0" max="100" value="100">
+      <div class="hint">Height opens a low-pass filter along with the volume: dark and soft at the bottom, bright at the top. 0% is volume only.</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Gate close time</span><span id="lpgdV">40 ms</span></div>
+      <input type="range" id="lpgd" min="5" max="500" value="40">
+      <div class="hint">How slowly the gate closes when you move down or lift off. Opening stays fast (see Volume smoothing).</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Full volume at height</span><span id="fullV">80%</span></div>
+      <input type="range" id="full" min="50" max="95" value="80">
+      <div class="hint">Everything above this line is the overdrive zone: volume stays at 100% and the timbre gets more distorted toward the top.</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Overdrive max</span><span id="odmaxV">20%</span></div>
+      <input type="range" id="odmax" min="0" max="100" value="20">
+      <div class="hint">How much distortion you get at the very top of the screen. 100% is the old, harsh setting. MIDI still sends the full 0 to 127.</div>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="raw"> Raw input events (unthrottled)</label>
+      <label class="check"><input type="checkbox" id="stats"> Show diagnostics</label>
+      <label class="check"><input type="checkbox" id="practice"> Practice mode (note, cents, level, overdrive line)</label>
+      <div class="hint">Raw input skips the per-frame batching of pointer events, which can lower touch-to-sound delay on Chrome for Android.</div>
+    </div>
+    <hr class="sep">
+    <div class="h">MIDI output</div>
+    <div class="row">
+      <button class="btn" id="midiBtn" style="width:100%">Enable MIDI</button>
+      <div class="hint" id="midiStatus">Needs Chrome/Edge and a secure (https) page. Plug in a USB or Bluetooth MIDI device first.</div>
+    </div>
+    <div class="row">
+      <select id="midiOut" disabled><option value="">No MIDI enabled</option></select>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Mode</span></div>
+      <div class="seg" id="mmode">
+        <button data-v="mpe" class="on">MPE</button>
+        <button data-v="bend">Bend</button>
+        <button data-v="steps">Steps</button>
+      </div>
+      <div class="hint">MPE: a channel per finger, smooth pitch. Bend: one channel, smooth pitch, best with one finger. Steps: plain notes as you cross cells; works with any synth.</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Pitch bend range (semitones)</span></div>
+      <div class="seg" id="mbend">
+        <button data-v="2">2</button>
+        <button data-v="12">12</button>
+        <button data-v="24">24</button>
+        <button data-v="48" class="on">48</button>
+      </div>
+      <div class="hint">Must cover the pitch range you slide across (up to 24 semitones), so use 24 or 48. Sent to the synth as RPN 0; if your synth ignores it, set the same range there.</div>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Height sends</span></div>
+      <select id="mcc">
+        <option value="11" selected>CC 11 Expression</option>
+        <option value="7">CC 7 Volume</option>
+        <option value="74">CC 74 Slide / brightness</option>
+        <option value="pressure">Channel pressure (aftertouch)</option>
+      </select>
+    </div>
+    <div class="row">
+      <div class="lbl"><span>Overdrive zone sends</span></div>
+      <select id="modd">
+        <option value="1" selected>CC 1 Mod wheel</option>
+        <option value="74">CC 74 Slide / brightness</option>
+        <option value="71">CC 71 Resonance</option>
+        <option value="off">Nothing</option>
+      </select>
+      <div class="hint">0 to 127 across the overdrive zone. Map it in your synth to drive, filter, wavetable position, anything.</div>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="mute"> Mute internal sound</label>
+    </div>
+    <hr class="sep">
+    <div class="row">
+      <button class="btn" id="fs" style="width:100%">Go fullscreen + lock landscape</button>
+    </div>
+  </div>
+
+  <div id="start">
+    <h1>Slide</h1>
+    <p>Drag across the surface. Left to right is pitch (range adjustable in settings, 19 semitones by default), bottom to top is volume with an overdrive zone at the top. Use several fingers at once.</p>
+    <div id="rotate">Turn your phone to landscape for more room.</div>
+    <button id="startBtn">Start</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const bg = $('bg'), fg = $('fg'), surface = $('surface');
+  const bgc = bg.getContext('2d'), fgc = fg.getContext('2d');
+
+  let NOTES = 20;                   // number of note cells = semitone span + 1 (default 19 semitones: C up to the G above the octave)
+  const NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+  const BLACK = new Set([1,3,6,8,10]);
+
+  const S = { wave: 'triangle', baseMidi: 48, snap: 0, glide: 6, smooth: 8, raw: false, stats: false, practice: false, odMax: 0.2,
+              mute: false, midiMode: 'mpe', bend: 48, midiCC: '11', full: 0.8, odCC: '1', lpg: 1, lpgDecay: 40, span: 19 };
+  let W = 0, H = 0, DPR = 1, rect = null;
+
+  // ---------- audio ----------
+  let ctx = null, master = null, shaperCurve = null;
+  const voices = new Map();   // pointerId -> voice
+  const ghosts = [];          // released trails still fading
+
+  function initAudio() {
+    if (ctx) { if (ctx.state !== 'running') ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC({ latencyHint: 'interactive' });
+    // soft-clip curve over [-1, 1]: smooth saturation that flattens out at the edges
+    shaperCurve = new Float32Array(2049);
+    for (let i = 0; i < 2049; i++) { const x = i / 1024 - 1; shaperCurve[i] = 1.5 * x - 0.5 * x * x * x; }
+    master = ctx.createGain(); master.gain.value = 0.4;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.1;
+    master.connect(comp); comp.connect(ctx.destination);
+  }
+
+  const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+  // map a screen position to musical values
+  function map(x, y) {
+    const cx = Math.min(Math.max(x, 0), W);
+    const cy = Math.min(Math.max(y, 0), H);
+    // note cells: note i is centred at (i + 0.5) / NOTES of the width
+    let semi = (cx / W) * NOTES - 0.5;
+    semi = Math.min(Math.max(semi, 0), NOTES - 1);
+    const snapped = Math.round(semi);
+    semi = semi + (snapped - semi) * S.snap;
+    const raw = 1 - cy / H;                                   // 0 bottom, 1 top of screen
+    const v = Math.min(raw / S.full, 1);                       // level: reaches 100% at S.full
+    const od = raw > S.full ? (raw - S.full) / (1 - S.full) : 0;   // 0..1 inside the overdrive zone
+    const vol = v < 0.015 ? 0 : v * v;                         // gentle curve, silent at the very bottom
+    return { semi, v, od, vol, hz: midiToHz(S.baseMidi + semi) };
+  }
+
+  // Low-pass gate: height opens the filter as well as the volume. The cutoff follows the note
+  // (closed = nearly a sine at that pitch, open = bright), blended with a fixed 7 kHz by the LPG amount.
+  function lpgCutoff(hz, v) {
+    const gated = Math.min(18000, Math.max(80, hz * 1.5 * Math.pow(33, v)));
+    return Math.pow(7000, 1 - S.lpg) * Math.pow(gated, S.lpg);
+  }
+
+  // drive in front of a soft clipper, with make-up gain so only the timbre changes, not the peak level
+  function odGains(odIn) {
+    const od = odIn * S.odMax;          // zone position (0..1) scaled by the max overdrive setting
+    const d = 0.25 + od * 6;
+    const dc = Math.min(d, 1);
+    const f = 1.5 * dc - 0.5 * dc * dc * dc;
+    return [d, (0.9 / f) * (1 - 0.3 * od)];
+  }
+
+  function startVoice(id, x, y) {
+    const m = map(x, y);
+    let osc = null, g = null, drive = null, post = null, filt = null;
+    if (!S.mute) {
+      osc = ctx.createOscillator();
+      osc.type = S.wave;
+      osc.frequency.value = m.hz;
+      const [d0, p0] = odGains(m.od);
+      drive = ctx.createGain(); drive.gain.value = d0;
+      const shaper = ctx.createWaveShaper(); shaper.curve = shaperCurve; shaper.oversample = '2x';
+      post = ctx.createGain(); post.gain.value = p0;
+      filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass'; filt.frequency.value = lpgCutoff(m.hz, m.v); filt.Q.value = 0.8;
+      g = ctx.createGain(); g.gain.value = 0;
+      osc.connect(drive); drive.connect(shaper); shaper.connect(post);
+      post.connect(filt); filt.connect(g); g.connect(master);
+      osc.start();
+      g.gain.setTargetAtTime(m.vol, ctx.currentTime, 0.004);
+    }
+    const voice = { id, osc, g, drive, post, filt, cut: filt ? filt.frequency.value : 0, x, y, m, trail: [{ x, y, t: performance.now() }], midi: null };
+    voices.set(id, voice);
+    midiStart(voice);
+    return voice;
+  }
+
+  function updateVoice(voice, x, y) {
+    const m = map(x, y);
+    voice.x = x; voice.y = y; voice.m = m;
+    midiUpdate(voice, false);          // MIDI first: lowest latency path
+    if (voice.osc) {
+      const now = ctx.currentTime;
+      voice.osc.frequency.setTargetAtTime(m.hz, now, S.glide / 1000 / 3);
+      voice.g.gain.setTargetAtTime(m.vol, now, S.smooth / 1000 / 3);
+      const [dg, pg] = odGains(m.od);
+      voice.drive.gain.setTargetAtTime(dg, now, S.smooth / 1000 / 3);
+      voice.post.gain.setTargetAtTime(pg, now, S.smooth / 1000 / 3);
+      const cut = lpgCutoff(m.hz, m.v);
+      const ctc = (cut > voice.cut ? S.smooth : S.lpgDecay) / 1000 / 3;   // fast open, slower close
+      voice.filt.frequency.setTargetAtTime(cut, now, ctc);
+      voice.cut = cut;
+    }
+  }
+
+  function endVoice(id) {
+    const v = voices.get(id);
+    if (!v) return;
+    voices.delete(id);
+    midiEnd(v);
+    if (v.osc) {
+      const now = ctx.currentTime;
+      const rel = 0.025 + S.lpg * S.lpgDecay / 3000;
+      v.g.gain.cancelScheduledValues(now);
+      v.g.gain.setTargetAtTime(0, now, rel);
+      v.filt.frequency.cancelScheduledValues(now);
+      v.filt.frequency.setTargetAtTime(lpgCutoff(v.m.hz, 0), now, Math.max(0.005, S.lpgDecay / 3000));
+      v.osc.stop(now + rel * 8 + 0.1);
+    }
+    ghosts.push({ trail: v.trail, m: v.m });
+  }
+
+  // ---------- MIDI ----------
+  // Modes: 'mpe'   one channel per finger (2-16), pitch bend per finger, MPE zone announced
+  //        'bend'  everything on channel 1 with pitch bend (best with a single finger)
+  //        'steps' plain notes on channel 1, re-triggered as you cross note cells (works with any synth)
+  const MIDI = { access: null, out: null, free: [] };
+  const clampN = (n) => Math.min(127, Math.max(0, n));
+  const send = (bytes) => { if (MIDI.out) { MIDI.out.send(bytes); D.midi++; } };
+
+  function rpn(ch, msb, lsb, dMsb, dLsb) {
+    send([0xB0 | ch, 101, msb]); send([0xB0 | ch, 100, lsb]);
+    send([0xB0 | ch, 6, dMsb]);  if (dLsb != null) send([0xB0 | ch, 38, dLsb]);
+    send([0xB0 | ch, 101, 127]); send([0xB0 | ch, 100, 127]);   // RPN null
+  }
+  function midiPanic() {
+    if (MIDI.out) for (let c = 0; c < 16; c++) send([0xB0 | c, 123, 0]);
+    for (const v of voices.values()) v.midi = null;
+  }
+  function midiSetup() {
+    if (!MIDI.out) return;
+    midiPanic();
+    if (S.midiMode === 'mpe') {
+      rpn(0, 0, 6, 15);                                  // MPE lower zone, 15 member channels
+      rpn(0, 0, 0, 2, 0);                                // master channel bend range
+      for (let c = 1; c < 16; c++) rpn(c, 0, 0, S.bend, 0);   // per-note bend range
+      MIDI.free = Array.from({ length: 15 }, (_, i) => i + 1);
+    } else {
+      if (S.midiMode === 'bend') rpn(0, 0, 0, S.bend, 0);
+      MIDI.free = [];
+    }
+  }
+  function ccSend(s, val) {
+    if (S.midiCC === 'pressure') send([0xD0 | s.ch, val]);
+    else send([0xB0 | s.ch, +S.midiCC, val]);
+  }
+  function midiStart(v) {
+    if (!MIDI.out) return;
+    const s = { ch: 0, note: clampN(S.baseMidi + Math.round(v.m.semi)), pb: -1, val: -1, od: -1 };
+    if (S.midiMode === 'mpe') s.ch = MIDI.free.length ? MIDI.free.shift() : 1;
+    v.midi = s;
+    midiUpdate(v, true);
+  }
+  function midiUpdate(v, first) {
+    const s = v.midi; if (!s) return;
+    const val = Math.round(v.m.v * 127);
+    if (S.midiMode !== 'steps') {
+      const off = v.m.semi - (s.note - S.baseMidi);
+      const pb = Math.min(16383, Math.max(0, Math.round(8192 + off / S.bend * 8192)));
+      if (pb !== s.pb) { send([0xE0 | s.ch, pb & 127, pb >> 7]); s.pb = pb; }
+    }
+    if (val !== s.val) { ccSend(s, val); s.val = val; }
+    if (S.odCC !== 'off') {
+      const o = Math.round(v.m.od * 127);
+      if (o !== s.od) { send([0xB0 | s.ch, +S.odCC, o]); s.od = o; }
+    }
+    if (first) {
+      send([0x90 | s.ch, s.note, S.midiMode === 'steps' ? Math.max(1, val) : 100]);
+    } else if (S.midiMode === 'steps') {
+      const n = clampN(S.baseMidi + Math.round(v.m.semi));
+      if (n !== s.note) {
+        send([0x80 | s.ch, s.note, 0]);
+        s.note = n;
+        send([0x90 | s.ch, n, Math.max(1, val)]);
+      }
+    }
+  }
+  function midiEnd(v) {
+    const s = v.midi; if (!s) return;
+    send([0x80 | s.ch, s.note, 0]);
+    if (S.midiMode === 'mpe' && s.ch > 0) MIDI.free.push(s.ch);
+    v.midi = null;
+  }
+  window.addEventListener('pagehide', midiPanic);
+
+  // ---------- diagnostics ----------
+  const D = { midi: 0, midiRate: 0, handlers: 0, samples: 0, lagSum: 0, lagMax: 0, lagN: 0, frames: 0, last: performance.now(), lagAvg: 0, lagPeak: 0, hz: 0, sps: 0, fps: 0 };
+
+  function tickStats() {
+    const now = performance.now(), dt = (now - D.last) / 1000;
+    D.hz = D.handlers / dt; D.sps = D.samples / dt; D.fps = D.frames / dt;
+    D.midiRate = D.midi / dt; D.midi = 0;
+    D.lagAvg = D.lagN ? D.lagSum / D.lagN : 0; D.lagPeak = D.lagMax;
+    D.handlers = D.samples = D.frames = 0; D.lagSum = D.lagMax = D.lagN = 0; D.last = now;
+    if (!S.stats) return;
+    const base = ctx ? (ctx.baseLatency * 1000) : 0;
+    const out = ctx && ctx.outputLatency ? (ctx.outputLatency * 1000) : 0;
+    $('hud').innerHTML =
+      `touch samples <b>${D.sps.toFixed(0)}</b>/s · handler calls <b>${D.hz.toFixed(0)}</b>/s · draw <b>${D.fps.toFixed(0)}</b> fps<br>` +
+      `event → code delay <b>${D.lagAvg.toFixed(1)}</b> ms avg, <b>${D.lagPeak.toFixed(1)}</b> ms peak<br>` +
+      `audio buffer <b>${base.toFixed(1)}</b> ms` + (out ? ` + output <b>${out.toFixed(1)}</b> ms` : '') +
+      ` · ${ctx ? ctx.sampleRate : '–'} Hz` +
+      (MIDI.out ? `<br>MIDI → <b>${MIDI.out.name || 'output'}</b> · <b>${D.midiRate.toFixed(0)}</b> msg/s` : '');
+  }
+  setInterval(tickStats, 500);
+
+  // ---------- input ----------
+  function localXY(e) { return [e.clientX - rect.left, e.clientY - rect.top]; }
+
+  surface.addEventListener('pointerdown', (e) => {
+    if (!ctx) return;
+    e.preventDefault();
+    surface.setPointerCapture(e.pointerId);
+    const [x, y] = localXY(e);
+    const lag = performance.now() - e.timeStamp;
+    D.lagSum += lag; D.lagN++; D.lagMax = Math.max(D.lagMax, lag);
+    startVoice(e.pointerId, x, y);
+  });
+
+  function onMove(e) {
+    const v = voices.get(e.pointerId);
+    if (!v) return;
+    e.preventDefault();
+    const now = performance.now();
+    const lag = now - e.timeStamp;
+    D.lagSum += lag; D.lagN++; D.lagMax = Math.max(D.lagMax, lag);
+    D.handlers++;
+    let list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    if (!list.length) list = [e];
+    D.samples += list.length;
+    for (const c of list) {
+      const [x, y] = localXY(c);
+      v.trail.push({ x, y, t: now });
+    }
+    const last = list[list.length - 1];
+    const [x, y] = localXY(last);
+    updateVoice(v, x, y);
+  }
+
+  const RAW_OK = 'onpointerrawupdate' in window;
+  function attachMove() {
+    surface.removeEventListener('pointermove', onMove);
+    surface.removeEventListener('pointerrawupdate', onMove);
+    surface.addEventListener(S.raw && RAW_OK ? 'pointerrawupdate' : 'pointermove', onMove);
+  }
+  attachMove();
+
+  const up = (e) => { endVoice(e.pointerId); };
+  surface.addEventListener('pointerup', up);
+  surface.addEventListener('pointercancel', up);
+  surface.addEventListener('lostpointercapture', up);
+  surface.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+  // ---------- drawing ----------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 3);
+    rect = surface.getBoundingClientRect();
+    W = rect.width; H = rect.height;
+    for (const c of [bg, fg]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    bgc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    fgc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawGrid();
+  }
+
+  function drawGrid() {
+    const c = bgc, cw = W / NOTES;
+    c.clearRect(0, 0, W, H);
+    for (let i = 0; i < NOTES; i++) {
+      const pc = (S.baseMidi + i) % 12;
+      const grad = c.createLinearGradient(0, H, 0, 0);
+      const black = BLACK.has(pc);
+      grad.addColorStop(0, black ? '#0d0e14' : '#12131a');
+      grad.addColorStop(1, black ? '#15161e' : '#232633');
+      c.fillStyle = grad;
+      c.fillRect(i * cw, 0, cw + 0.5, H);
+    }
+    // note dividers, heavier at each C
+    for (let i = 0; i <= NOTES; i++) {
+      const pc = (S.baseMidi + i) % 12;
+      c.strokeStyle = (pc === 0 && i < NOTES) ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.07)';
+      c.lineWidth = 1;
+      c.beginPath(); c.moveTo(Math.round(i * cw) + .5, 0); c.lineTo(Math.round(i * cw) + .5, H); c.stroke();
+    }
+    // volume guides
+    c.strokeStyle = 'rgba(255,255,255,.05)';
+    for (const f of [.25, .5, .75]) { const gy = H * (1 - S.full * f); c.beginPath(); c.moveTo(0, gy); c.lineTo(W, gy); c.stroke(); }
+    // overdrive zone (practice mode only)
+    if (S.practice) {
+    const yl = H * (1 - S.full);
+    const og = c.createLinearGradient(0, yl, 0, 0);
+    og.addColorStop(0, 'rgba(255,110,50,.04)');
+    og.addColorStop(1, 'rgba(255,60,40,.26)');
+    c.fillStyle = og; c.fillRect(0, 0, W, yl);
+    c.save(); c.setLineDash([6, 6]); c.strokeStyle = 'rgba(255,150,90,.55)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(0, yl + .5); c.lineTo(W, yl + .5); c.stroke(); c.restore();
+    c.textAlign = 'center'; c.fillStyle = 'rgba(255,170,120,.7)';
+    c.font = '600 10px "Space Grotesk", system-ui, sans-serif';
+    c.fillText('100%  ·  OVERDRIVE ↑', W / 2, yl - 6);
+    }
+    // labels
+    c.textAlign = 'center';
+    for (let i = 0; i < NOTES; i++) {
+      const midi = S.baseMidi + i, pc = midi % 12;
+      const isC = pc === 0;
+      if (!isC && cw < 26) continue;
+      const oct = Math.floor(midi / 12) - 1;
+      c.fillStyle = isC ? 'rgba(233,231,225,.85)' : 'rgba(233,231,225,.32)';
+      c.font = (isC ? '600 ' : '400 ') + Math.min(13, Math.max(9, cw * .32)) + 'px "Space Grotesk", system-ui, sans-serif';
+      c.fillText(NAMES[pc] + (isC ? oct : ''), (i + .5) * cw, H - 12);
+    }
+  }
+
+  const TRAIL_MS = 550;
+  const hueFor = (semi) => 170 + semi * 7.5;
+
+  function drawTrail(trail, hue, now, aliveBoost) {
+    while (trail.length && now - trail[0].t > TRAIL_MS) trail.shift();
+    if (trail.length < 2) return;
+    fgc.lineCap = 'round';
+    for (let i = 1; i < trail.length; i++) {
+      const a = trail[i - 1], b = trail[i];
+      const age = 1 - (now - b.t) / TRAIL_MS;
+      fgc.strokeStyle = `hsla(${hue}, 85%, 65%, ${Math.max(0, age) * .7 * aliveBoost})`;
+      fgc.lineWidth = 2 + age * 6;
+      fgc.beginPath(); fgc.moveTo(a.x, a.y); fgc.lineTo(b.x, b.y); fgc.stroke();
+    }
+  }
+
+  function frame() {
+    D.frames++;
+    const now = performance.now();
+    fgc.clearRect(0, 0, W, H);
+
+    for (let i = ghosts.length - 1; i >= 0; i--) {
+      drawTrail(ghosts[i].trail, hueFor(ghosts[i].m.semi), now, 1);
+      if (ghosts[i].trail.length < 2) ghosts.splice(i, 1);
+    }
+
+    for (const v of voices.values()) {
+      const hue = hueFor(v.m.semi) * (1 - v.m.od) + 372 * v.m.od;   // warm shift into overdrive
+      drawTrail(v.trail, hue, now, 1);
+
+      // column highlight for the note under the finger
+      const cw = W / NOTES;
+      const cell = Math.min(NOTES - 1, Math.max(0, Math.floor(v.x / cw)));
+      const grad = fgc.createLinearGradient(0, H, 0, v.y);
+      grad.addColorStop(0, `hsla(${hue},80%,60%,0)`);
+      grad.addColorStop(1, `hsla(${hue},80%,60%,.22)`);
+      fgc.fillStyle = grad;
+      fgc.fillRect(cell * cw, v.y, cw, H - v.y);
+
+      // crosshair guides
+      fgc.strokeStyle = `hsla(${hue},80%,70%,.35)`;
+      fgc.lineWidth = 1;
+      fgc.beginPath(); fgc.moveTo(v.x, 0); fgc.lineTo(v.x, H); fgc.moveTo(0, v.y); fgc.lineTo(W, v.y); fgc.stroke();
+
+      // finger glow
+      const r = 30 + v.m.v * 26;
+      const rg = fgc.createRadialGradient(v.x, v.y, 0, v.x, v.y, r);
+      rg.addColorStop(0, `hsla(${hue},90%,75%,.95)`);
+      rg.addColorStop(.35, `hsla(${hue},90%,62%,.5)`);
+      rg.addColorStop(1, `hsla(${hue},90%,60%,0)`);
+      fgc.fillStyle = rg;
+      fgc.beginPath(); fgc.arc(v.x, v.y, r, 0, Math.PI * 2); fgc.fill();
+
+      // readout (practice mode only)
+      if (S.practice) {
+      const nearest = Math.round(v.m.semi);
+      const cents = Math.round((v.m.semi - nearest) * 100);
+      const midi = S.baseMidi + nearest;
+      const label = NAMES[midi % 12] + (Math.floor(midi / 12) - 1) + (cents ? (cents > 0 ? ' +' : ' ') + cents + '¢' : '');
+      fgc.font = '600 14px "Space Grotesk", system-ui, sans-serif';
+      fgc.textAlign = 'center';
+      fgc.fillStyle = '#f4f2ec';
+      const ty = v.y > 70 ? v.y - r - 6 : v.y + r + 16;
+      fgc.fillText(label + '  ' + Math.round(v.m.v * 100) + '%' + (v.m.od > 0.005 ? '  OD ' + Math.round(v.m.od * 100) + '%' : ''), Math.min(Math.max(v.x, 100), W - 100), ty);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- UI ----------
+  function seg(id, key, cast, after) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      [...$(id).children].forEach((c) => c.classList.toggle('on', c === b));
+      S[key] = cast(b.dataset.v); if (after) after();
+    });
+  }
+  seg('wave', 'wave', String, () => { for (const v of voices.values()) if (v.osc) v.osc.type = S.wave; });
+  seg('base', 'baseMidi', Number, () => { drawGrid(); midiPanic(); });
+  seg('mmode', 'midiMode', String, midiSetup);
+  seg('mbend', 'bend', Number, midiSetup);
+  $('mute').addEventListener('change', (e) => { S.mute = e.target.checked; });
+  $('mcc').addEventListener('change', (e) => {
+    S.midiCC = e.target.value;
+    for (const v of voices.values()) if (v.midi) v.midi.val = -1;
+  });
+
+  function pickOutput() {
+    if (MIDI.out) midiPanic();
+    MIDI.out = MIDI.access ? (MIDI.access.outputs.get($('midiOut').value) || null) : null;
+    midiSetup();
+    $('midiStatus').textContent = MIDI.out ? 'Sending to: ' + (MIDI.out.name || MIDI.out.id) : 'No output selected.';
+  }
+  function refreshOutputs() {
+    const sel = $('midiOut'), prev = MIDI.out && MIDI.out.id;
+    sel.innerHTML = '<option value="">— none —</option>';
+    MIDI.access.outputs.forEach((o) => {
+      const opt = document.createElement('option');
+      opt.value = o.id; opt.textContent = o.name || o.id; sel.appendChild(opt);
+    });
+    sel.disabled = false;
+    if (prev && MIDI.access.outputs.get(prev)) sel.value = prev;
+    else if (MIDI.access.outputs.size) sel.selectedIndex = 1;
+    pickOutput();
+    if (!MIDI.access.outputs.size) $('midiStatus').textContent = 'MIDI is on, but no output device found. Connect one and it will appear here.';
+  }
+  $('midiOut').addEventListener('change', pickOutput);
+  $('midiBtn').addEventListener('click', async () => {
+    if (!navigator.requestMIDIAccess) {
+      $('midiStatus').textContent = 'Web MIDI is not available in this browser. Use Chrome or Edge on Android.';
+      return;
+    }
+    try {
+      MIDI.access = await navigator.requestMIDIAccess({ sysex: false });
+      MIDI.access.onstatechange = refreshOutputs;
+      refreshOutputs();
+      $('midiBtn').textContent = 'MIDI enabled';
+    } catch (err) {
+      $('midiStatus').textContent = 'MIDI permission was denied or is blocked on this page (it needs to be opened directly over https).';
+    }
+  });
+
+  function slider(id, key, out, fmt, scale) {
+    const el = $(id);
+    const set = () => { S[key] = scale(+el.value); $(out).textContent = fmt(+el.value); };
+    el.addEventListener('input', set); set();
+  }
+  slider('span', 'span', 'spanV', (v) => v + ' semitones', (v) => v);
+  $('span').addEventListener('input', () => { NOTES = S.span + 1; drawGrid(); });
+  NOTES = S.span + 1;
+  slider('snap', 'snap', 'snapV', (v) => v + '%', (v) => v / 100);
+  slider('glide', 'glide', 'glideV', (v) => v + ' ms', (v) => v);
+  slider('smooth', 'smooth', 'smoothV', (v) => v + ' ms', (v) => v);
+  slider('lpg', 'lpg', 'lpgV', (v) => v + '%', (v) => v / 100);
+  slider('lpgd', 'lpgDecay', 'lpgdV', (v) => v + ' ms', (v) => v);
+  slider('full', 'full', 'fullV', (v) => v + '%', (v) => v / 100);
+  slider('odmax', 'odMax', 'odmaxV', (v) => v + '%', (v) => v / 100);
+  $('practice').addEventListener('change', (e) => { S.practice = e.target.checked; drawGrid(); });
+  $('full').addEventListener('input', drawGrid);
+  $('modd').addEventListener('change', (e) => {
+    S.odCC = e.target.value;
+    for (const v of voices.values()) if (v.midi) v.midi.od = -1;
+  });
+
+  $('raw').checked = false;
+  if (!RAW_OK) { $('raw').disabled = true; $('raw').parentElement.append(' (not supported here)'); }
+  $('raw').addEventListener('change', (e) => { S.raw = e.target.checked; attachMove(); });
+  $('stats').addEventListener('change', (e) => {
+    S.stats = e.target.checked; $('hud').classList.toggle('off', !S.stats);
+  });
+
+  $('gear').addEventListener('click', () => $('panel').classList.toggle('open'));
+  // never let taps on the UI reach the playing surface
+  ['gear', 'panel'].forEach((id) => $(id).addEventListener('pointerdown', (e) => e.stopPropagation()));
+
+  async function goFullscreen() {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch (err) { /* not available in this context */ }
+    try {
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+    } catch (err) { /* needs fullscreen, not supported everywhere */ }
+  }
+  $('fs').addEventListener('click', () => { goFullscreen(); $('panel').classList.remove('open'); });
+  document.addEventListener('fullscreenchange', () => setTimeout(resize, 150));
+
+  $('startBtn').addEventListener('click', async () => {
+    initAudio();
+    goFullscreen();
+    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) {}
+    $('start').style.display = 'none';
+    resize();
+  });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') {
+      if (ctx && ctx.state !== 'running') ctx.resume();
+      try { if (navigator.wakeLock && $('start').style.display === 'none') await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+  });
+
+  window.addEventListener('resize', resize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
